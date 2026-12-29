@@ -1,0 +1,31 @@
+# The gateway in front of a fake provider. Reachable from this machine only.
+services:
+  gateway:
+    build: .
+    image: llm-failover-gateway
+    ports:
+      - "127.0.0.1:8200:8200"
+    environment:
+      GATEWAY_HOST: 0.0.0.0
+      GATEWAY_CONFIG: config/simulated.yaml
+      # A public key for this local demo. Never reuse it.
+      GATEWAY_KEY_DEMO: local-demo-only
+    healthcheck: &health
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8200/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
+  fake-primary:
+    build: .
+    image: llm-failover-gateway
+    command: ["python", "-m", "fake_provider"]
+    ports:
+      - "127.0.0.1:8201:8201"
+    environment:
+      FAKE_HOST: 0.0.0.0
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8201/health')"]

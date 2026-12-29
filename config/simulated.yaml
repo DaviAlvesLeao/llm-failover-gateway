@@ -1,0 +1,14 @@
+# Used by Docker Compose. No real model, no cost.
+providers:
+  fake-primary:
+    base_url: http://fake-primary:8201/v1
+    external: false
+
+routes:
+  demo:
+    deadline_seconds: 10
+    targets:
+      - { provider: fake-primary, model: fake-model, timeout_seconds: 5 }
+
+apps:
+  demo: { api_key_env: GATEWAY_KEY_DEMO }

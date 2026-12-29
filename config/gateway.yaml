@@ -1,0 +1,15 @@
+# Local model through Ollama. Nothing leaves this machine.
+providers:
+  ollama:
+    base_url: http://localhost:11434/v1
+    external: false
+
+routes:
+  # One target only, so the answer always comes from the same model.
+  invoice-extraction-pinned:
+    deadline_seconds: 110 # Invoice Desk gives up after 120
+    targets:
+      - { provider: ollama, model: "qwen2.5:7b", timeout_seconds: 110 }
+
+apps:
+  invoice-desk: { api_key_env: GATEWAY_KEY_INVOICE_DESK }
