@@ -100,6 +100,8 @@ def _secret(place: str, variable: str, env: Mapping[str, str]) -> str:
     value = env.get(variable, "").strip()
     if not value:
         raise ConfigError(f"{place}.api_key_env: the variable {variable} is missing or empty")
+    if not (value.isascii() and value.isprintable()):
+        raise ConfigError(f"{place}.api_key_env: {variable} has characters a key cannot have")
     return value
 
 

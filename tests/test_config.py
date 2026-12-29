@@ -146,3 +146,10 @@ def test_secrets_stay_out_of_repr(config, load):
     text = repr(load(config))
     assert "cloud-secret" not in text
     assert "app-secret" not in text
+
+
+@pytest.mark.parametrize("value", ["chave-ç", "two\nlines"])
+def test_rejects_key_that_cannot_be_a_header(config, load, value):
+    with pytest.raises(ConfigError, match=r"apps\.desk") as error:
+        load(config, ENV | {"APP_KEY": value})
+    assert value not in str(error.value)
