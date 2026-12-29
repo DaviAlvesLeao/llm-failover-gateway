@@ -1,6 +1,7 @@
 """Starts the gateway: python -m llm_gateway"""
 
 import asyncio
+import contextlib
 import logging
 import os
 import sys
@@ -40,7 +41,9 @@ def main() -> int:
     logger = logging.getLogger("llm_gateway")
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
-    asyncio.run(_serve(settings, host, port))
+    # Ctrl-C is the normal way to stop. The server has already shut down by then.
+    with contextlib.suppress(KeyboardInterrupt):
+        asyncio.run(_serve(settings, host, port))
     return 0
 
 

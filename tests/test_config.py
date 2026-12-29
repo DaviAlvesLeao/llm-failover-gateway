@@ -114,7 +114,7 @@ def test_rejects_route_without_targets(config, load):
         load(config)
 
 
-@pytest.mark.parametrize("text", ["providers: [", "", "- a list"])
+@pytest.mark.parametrize("text", ["providers: [", "", "- a list", "? [a, b]\n: c"])
 def test_rejects_broken_yaml(load, text):
     with pytest.raises(ConfigError):
         load(text)
@@ -153,3 +153,39 @@ def test_rejects_key_that_cannot_be_a_header(config, load, value):
     with pytest.raises(ConfigError, match=r"apps\.desk") as error:
         load(config, ENV | {"APP_KEY": value})
     assert value not in str(error.value)
+
+
+@pytest.mark.parametrize("section", ["apps", "providers"])
+def test_key_typed_in_place_of_its_variable_is_not_shown(config, load, section):
+    entry = next(iter(config[section].values()))
+    entry["api_key_env"] = "sk-proj-REALSECRET"
+    with pytest.raises(ConfigError, match=r"api_key_env") as error:
+        load(config)
+    assert "REALSECRET" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://localhost:abc/v1",
+        "http://localhost:99999/v1",
+        "http://user:pass@localhost/v1",
+        "http://localhost/v1?key=1",
+    ],
+)
+def test_rejects_unusable_address(config, load, address):
+    config["providers"]["local"]["base_url"] = address
+    with pytest.raises(ConfigError, match=r"providers\.local\.base_url"):
+        load(config)
+
+
+def test_rejects_repeated_yaml_keys(config, load):
+    text = yaml.safe_dump(config).replace("external: true", "external: true\n    external: false")
+    with pytest.raises(ConfigError, match=r"'external' is repeated near line \d+"):
+        load(text)
+
+
+def test_rejects_impossible_yaml_date(config, load):
+    text = yaml.safe_dump(config).replace("model: small", "model: 2026-13-45")
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        load(text)

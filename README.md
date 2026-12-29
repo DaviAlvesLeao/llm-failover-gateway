@@ -45,6 +45,12 @@ curl -X PUT http://127.0.0.1:8201/control/behavior \
   -H "Content-Type: application/json" -d '{"mode": "hang"}'
 ```
 
+Bring the provider back:
+
+```bash
+curl -X POST http://127.0.0.1:8201/control/reset
+```
+
 `docker compose logs gateway` shows one JSON record per request, without its content.
 `make down` stops everything.
 

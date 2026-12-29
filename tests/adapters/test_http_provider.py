@@ -174,3 +174,49 @@ async def test_provider_key_is_redacted():
     result = await complete(handler, target(api_key="provider-key"))
     assert result.body == b"bad key [redacted]"
     assert "provider-key" not in repr(result)
+
+
+async def test_absurd_retry_after_date_is_ignored():
+    value = "Mon, 01 Jan 2029 00:00:00 +99999999999999"
+    result = await complete(lambda r: httpx.Response(503, headers={"Retry-After": value}))
+    assert result.retry_after is None
+
+
+async def test_strange_content_type_is_dropped():
+    def handler(request):
+        return httpx.Response(400, headers={"Content-Type": "text/日本".encode()})
+
+    assert (await complete(handler)).content_type is None
+
+
+async def test_cookies_are_not_kept():
+    heads = []
+
+    async def serve(reader, writer):
+        heads.append(await reader.readuntil(b"\r\n\r\n"))
+        writer.write(b"HTTP/1.1 503 Busy\r\nSet-Cookie: sid=secret\r\nContent-Length: 0\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
+    async with new_client() as client:
+        for _ in range(2):
+            await HttpProvider(client).complete(target(url), PAYLOAD, 5)
+    server.close()
+    assert len(heads) == 2
+    assert b"cookie" not in heads[1].lower()
+
+
+async def test_proxy_variables_are_ignored(monkeypatch):
+    async def busy(writer):
+        writer.write(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n")
+        await writer.drain()
+
+    async with raw_server(busy) as (proxy, seen_by_proxy), raw_server(busy) as (url, seen):
+        monkeypatch.setenv("HTTP_PROXY", proxy.removesuffix("/v1"))
+        monkeypatch.setenv("NO_PROXY", "")
+        async with new_client() as client:
+            await HttpProvider(client).complete(target(url), PAYLOAD, 5)
+    assert seen == ["/v1/chat/completions"]
+    assert seen_by_proxy == []

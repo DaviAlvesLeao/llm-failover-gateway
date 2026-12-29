@@ -5,8 +5,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 from llm_gateway.domain.routes import Provider, Route, Target
 
@@ -21,9 +22,26 @@ class Settings:
     app_keys: Mapping[str, str] = field(repr=False)
 
 
+def _usable_address(value: str) -> str:
+    try:
+        url = httpx.URL(value)
+        valid_port = url.port is None or 1 <= url.port <= 65535
+    except httpx.InvalidURL:
+        raise ValueError("is not a valid address") from None
+    if not valid_port:
+        raise ValueError("has an impossible port")
+    if url.userinfo or url.query or url.fragment:
+        raise ValueError("must not contain credentials, a query or a fragment")
+    return value
+
+
+Address = Annotated[str, Field(pattern=r"^https?://[^/\s]+"), AfterValidator(_usable_address)]
 Seconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 # Names travel in response headers, which only take plain characters.
 Name = Annotated[str, Field(pattern=r"^[ -~]+$")]
+
+# Strict, so a key typed here by mistake is refused without being shown.
+Variable = Annotated[str, Field(pattern=r"^[A-Z_][A-Z0-9_]*$")]
 
 
 class _Section(BaseModel):
@@ -31,8 +49,8 @@ class _Section(BaseModel):
 
 
 class _Provider(_Section):
-    base_url: Annotated[str, Field(pattern=r"^https?://[^/\s]+")]
-    api_key_env: Name | None = None
+    base_url: Address
+    api_key_env: Variable | None = None
     external: bool
 
 
@@ -49,13 +67,26 @@ class _Route(_Section):
 
 
 class _App(_Section):
-    api_key_env: Name
+    api_key_env: Variable
 
 
 class _File(_Section):
     providers: Annotated[dict[Name, _Provider], Field(min_length=1)]
     routes: Annotated[dict[Name, _Route], Field(min_length=1)]
     apps: Annotated[dict[Name, _App], Field(min_length=1)]
+
+
+class _Loader(yaml.SafeLoader):
+    """Refuses repeated keys. YAML would silently keep only the last one."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        seen = set()
+        for key in (key for key, _ in node.value if isinstance(key, yaml.ScalarNode)):
+            if key.value in seen:
+                line = key.start_mark.line + 1
+                raise ConfigError(f"{key.value!r} is repeated near line {line}")
+            seen.add(key.value)
+        return super().construct_mapping(node, deep)
 
 
 def load_settings(path: Path, env: Mapping[str, str]) -> Settings:
@@ -77,13 +108,17 @@ def load_settings(path: Path, env: Mapping[str, str]) -> Settings:
 
 def _read(path: Path) -> _File:
     try:
-        content = yaml.safe_load(path.read_text(encoding="utf-8"))
+        content = yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader)
     except (OSError, UnicodeDecodeError) as error:
         raise ConfigError(f"cannot read {path}: {type(error).__name__}") from None
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         where = f" near line {mark.line + 1}" if mark else ""
         raise ConfigError(f"{path} is not valid YAML{where}") from None
+    except ConfigError:
+        raise
+    except ValueError:
+        raise ConfigError(f"{path} is not valid YAML: it has an impossible value") from None
     try:
         return _File.model_validate(content)
     except ValidationError as error:

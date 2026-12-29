@@ -245,3 +245,20 @@ async def test_log_has_no_content_or_keys(stack, caplog):
         "unavailable",
     ]
     assert "MARK" not in caplog.text
+
+
+async def test_unexpected_error_keeps_the_format_and_the_log(caplog):
+    class Broken:
+        async def complete(self, target, payload, timeout_seconds):
+            raise RuntimeError("SECRET-MARK")
+
+    caplog.set_level(logging.INFO)
+    async with client(create_app(settings(), Broken())) as gateway:
+        response = await gateway.post("/v1/chat/completions", json=CHAT, headers=AUTH)
+    assert response.status_code == 500
+    assert error_code(response) == "internal_error"
+    [record] = records(caplog)
+    assert record["request_id"] == response.headers["x-request-id"]
+    assert record["outcome"] == "internal_error"
+    assert record["error"] == "RuntimeError"
+    assert "MARK" not in caplog.text + response.text

@@ -32,6 +32,7 @@ class _Record:
     attempts: tuple[Attempt, ...] = ()
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    error: str | None = None
 
     def write(self, status: int) -> None:
         record = {
@@ -53,6 +54,8 @@ class _Record:
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
         }
+        if self.error:
+            record["error"] = self.error
         _requests.info(json.dumps(record))
 
 
@@ -90,6 +93,10 @@ def create_app(settings: Settings, provider: ChatProvider) -> FastAPI:
         except _GatewayError as error:
             record.outcome = record.outcome or error.code
             response = error.response()
+        except Exception as error:
+            # Only the type is recorded: the message could quote the request.
+            record.outcome, record.error = "internal_error", type(error).__name__
+            response = _GatewayError(500, "internal_error", "The gateway failed.").response()
         response.headers["X-Request-Id"] = record.request_id
         response.headers["X-Gateway-Attempts"] = str(len(record.attempts))
         record.write(response.status_code)

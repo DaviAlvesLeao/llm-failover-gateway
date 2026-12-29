@@ -1,7 +1,11 @@
 import os
+import signal
+import socket
 import subprocess
 import sys
+import time
 
+import httpx
 import pytest
 
 from fake_provider.__main__ import address as fake_address
@@ -37,3 +41,31 @@ def test_bad_port_stops_the_start(port):
     assert result.returncode == 2
     assert "GATEWAY_PORT" in result.stderr
     assert len(result.stderr.splitlines()) == 1
+
+
+def test_starts_and_stops_cleanly_with_ctrl_c(tmp_path):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    env = {"PATH": os.environ["PATH"], "GATEWAY_PORT": str(port), "GATEWAY_KEY_INVOICE_DESK": "x"}
+    output = tmp_path / "output.txt"
+    with output.open("w") as file:
+        command = [sys.executable, "-m", "llm_gateway"]
+        process = subprocess.Popen(command, env=env, stdout=file, stderr=file)
+        try:
+            wait_until_healthy(f"http://127.0.0.1:{port}/health")
+            process.send_signal(signal.SIGINT)
+            assert process.wait(timeout=10) == 0
+        finally:
+            process.kill()
+    assert "Traceback" not in output.read_text()
+
+
+def wait_until_healthy(url):
+    for _ in range(100):
+        try:
+            if httpx.get(url, trust_env=False).status_code == 200:
+                return
+        except httpx.TransportError:
+            time.sleep(0.1)
+    raise AssertionError("the gateway did not start")

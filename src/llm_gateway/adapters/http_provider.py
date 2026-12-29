@@ -4,6 +4,7 @@ import asyncio
 import math
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any
 
 import httpx
@@ -24,6 +25,8 @@ def new_client() -> httpx.AsyncClient:
         follow_redirects=False,
         # Proxy variables could silently send local requests to another machine.
         trust_env=False,
+        # A cookie set by one provider would reach others on the same host.
+        cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
         # HttpProvider limits the whole call. These would restart on every chunk.
         timeout=None,
         # A stuck provider must not use up the connections of a healthy one.
@@ -67,8 +70,7 @@ def _answer(response: httpx.Response) -> Answer | Failure:
         is_completion = False
     if response.status_code != 200 or not is_completion:
         return Failure(FailureReason.MALFORMED)
-    routed_via = response.headers.get("X-Routed-Via", "")
-    return Answer(body, routed_via if routed_via.isascii() and routed_via else None)
+    return Answer(body, _plain_header(response, "X-Routed-Via"))
 
 
 def _rejection(response: httpx.Response, api_key: str | None) -> Rejection:
@@ -78,9 +80,15 @@ def _rejection(response: httpx.Response, api_key: str | None) -> Rejection:
     return Rejection(
         status=response.status_code,
         body=body,
-        content_type=response.headers.get("Content-Type"),
+        content_type=_plain_header(response, "Content-Type"),
         retry_after=_retry_after(response.headers.get("Retry-After", "")),
     )
+
+
+def _plain_header(response: httpx.Response, name: str) -> str | None:
+    """A header that can be safely sent on, or nothing."""
+    value = response.headers.get(name, "")
+    return value if value and value.isascii() else None
 
 
 def _retry_after(value: str) -> float | None:
@@ -90,8 +98,8 @@ def _retry_after(value: str) -> float | None:
         return seconds if math.isfinite(seconds) else None
     try:
         moment = parsedate_to_datetime(value)
-    except ValueError:
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+        return max(0.0, (moment - datetime.now(UTC)).total_seconds())
+    except (ValueError, OverflowError):
         return None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return max(0.0, (moment - datetime.now(UTC)).total_seconds())
