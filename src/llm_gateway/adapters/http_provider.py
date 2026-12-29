@@ -67,7 +67,8 @@ def _answer(response: httpx.Response) -> Answer | Failure:
         is_completion = False
     if response.status_code != 200 or not is_completion:
         return Failure(FailureReason.MALFORMED)
-    return Answer(body, response.headers.get("X-Routed-Via"))
+    routed_via = response.headers.get("X-Routed-Via", "")
+    return Answer(body, routed_via if routed_via.isascii() and routed_via else None)
 
 
 def _rejection(response: httpx.Response, api_key: str | None) -> Rejection:

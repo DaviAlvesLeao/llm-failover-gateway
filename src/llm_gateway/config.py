@@ -22,7 +22,8 @@ class Settings:
 
 
 Seconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
-Name = Annotated[str, Field(min_length=1)]
+# Names travel in response headers, which only take plain characters.
+Name = Annotated[str, Field(pattern=r"^[ -~]+$")]
 
 
 class _Section(BaseModel):
